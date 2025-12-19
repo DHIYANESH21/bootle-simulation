@@ -1,0 +1,808 @@
+
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Water Bottle POV - Room View</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            background: #000;
+        }
+        
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        #instructions {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(245, 205, 205, 0.022);
+            color: rgb(0, 0, 0);
+            padding: 15px 30px;
+            border-radius: 10px;
+            font-size: 14px;
+            text-align: center;
+            z-index: 100;
+            pointer-events: none;
+        }
+        
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 24px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px 40px;
+            border-radius: 10px;
+            z-index: 200;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    <div id="instructions">
+        🖱️ Drag to look around | 📱 Touch and drag on mobile | Mouse Wheel to zoom
+    </div>
+    <div id="loading">Loading Room...</div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer, bottleGroup;
+        let isDragging = false;
+        let previousMouseX = 0, previousMouseY = 0;
+        let cameraRotationY = 0, cameraRotationX = 0;
+
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB);
+            scene.fog = new THREE.Fog(0x87CEEB, 1, 100);
+
+            // Camera - zoomed out more to see entire room
+            camera = new THREE.PerspectiveCamera(
+                75,
+                window.innerWidth / window.innerHeight,
+                0.1,
+                1000
+            );
+            camera.position.set(0, 3.5, 3.5);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(ambientLight);
+
+            const sunLight = new THREE.DirectionalLight(0xffffee, 0.8);
+            sunLight.position.set(10, 20, 10);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            sunLight.shadow.camera.near = 0.5;
+            sunLight.shadow.camera.far = 50;
+            scene.add(sunLight);
+
+            const pointLight = new THREE.PointLight(0xffffff, 0.3);
+            pointLight.position.set(-5, 5, -5);
+            scene.add(pointLight);
+
+            // Create the room
+            createRoom();
+
+            // Create the table
+            createTable();
+
+            // Create the bottle
+            createBottleInView();
+
+            // Event listeners
+            window.addEventListener('resize', onWindowResize);
+            renderer.domElement.addEventListener('mousedown', onMouseDown);
+            renderer.domElement.addEventListener('mousemove', onMouseMove);
+            renderer.domElement.addEventListener('mouseup', onMouseUp);
+            renderer.domElement.addEventListener('mouseleave', onMouseUp);
+            renderer.domElement.addEventListener('touchstart', onTouchStart);
+            renderer.domElement.addEventListener('touchmove', onTouchMove);
+            renderer.domElement.addEventListener('touchend', onTouchEnd);
+            renderer.domElement.addEventListener('wheel', onWheel);
+
+            document.getElementById('loading').style.display = 'none';
+
+            animate();
+        }
+
+        function createRoom() {
+            // Floor
+            const floorGeometry = new THREE.PlaneGeometry(30, 30);
+            const floorMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xD2B48C,
+                roughness: 0.8,
+                metalness: 0.2
+            });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.y = 0;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Walls
+            // Back wall
+            const wallGeometry = new THREE.PlaneGeometry(30, 15);
+            const wallMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xF5E6D3,
+                roughness: 0.9
+            });
+            const backWall = new THREE.Mesh(wallGeometry, wallMaterial);
+            backWall.position.set(0, 7.5, -15);
+            backWall.receiveShadow = true;
+            scene.add(backWall);
+
+            // Left wall
+            const leftWall = new THREE.Mesh(wallGeometry, wallMaterial.clone());
+            leftWall.rotation.y = Math.PI / 2;
+            leftWall.position.set(-15, 7.5, 0);
+            leftWall.receiveShadow = true;
+            scene.add(leftWall);
+
+            // Right wall
+            const rightWall = new THREE.Mesh(wallGeometry, wallMaterial.clone());
+            rightWall.rotation.y = -Math.PI / 2;
+            rightWall.position.set(15, 7.5, 0);
+            rightWall.receiveShadow = true;
+            scene.add(rightWall);
+
+            // Front wall
+            const frontWall = new THREE.Mesh(wallGeometry, wallMaterial.clone());
+            frontWall.rotation.y = Math.PI;
+            frontWall.position.set(0, 7.5, 15);
+            frontWall.receiveShadow = true;
+            scene.add(frontWall);
+
+            // Ceiling
+            const ceilingMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0xFFFFFF,
+                roughness: 0.9
+            });
+            const ceiling = new THREE.Mesh(floorGeometry, ceilingMaterial);
+            ceiling.rotation.x = Math.PI / 2;
+            ceiling.position.y = 15;
+            ceiling.receiveShadow = true;
+            scene.add(ceiling);
+
+            // Window on back wall
+            const windowFrame = new THREE.Mesh(
+                new THREE.BoxGeometry(4, 3, 0.2),
+                new THREE.MeshStandardMaterial({ color: 0x8B4513 })
+            );
+            windowFrame.position.set(-5, 8, -14.9);
+            scene.add(windowFrame);
+
+            const windowGlass = new THREE.Mesh(
+                new THREE.PlaneGeometry(3.5, 2.5),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x87CEEB,
+                    transparent: true,
+                    opacity: 0.3,
+                    metalness: 0.9,
+                    roughness: 0.1
+                })
+            );
+            windowGlass.position.set(-5, 8, -14.8);
+            scene.add(windowGlass);
+
+            // Door on right wall
+            const doorGeometry = new THREE.BoxGeometry(2, 4, 0.2);
+            const doorMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+            const door = new THREE.Mesh(doorGeometry, doorMaterial);
+            door.position.set(14.9, 2, 5);
+            door.rotation.y = -Math.PI / 2;
+            scene.add(door);
+
+            const doorKnob = new THREE.Mesh(
+                new THREE.SphereGeometry(0.1, 16, 16),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xFFD700,
+                    metalness: 0.8,
+                    roughness: 0.2
+                })
+            );
+            doorKnob.position.set(14.8, 2, 5.5);
+            scene.add(doorKnob);
+
+            // Bookshelf
+            const shelfMaterial = new THREE.MeshStandardMaterial({ color: 0x654321 });
+            const shelf = new THREE.Mesh(
+                new THREE.BoxGeometry(3, 5, 0.8),
+                shelfMaterial
+            );
+            shelf.position.set(8, 2.5, -14.6);
+            shelf.castShadow = true;
+            scene.add(shelf);
+
+            // Books on shelf
+            for (let i = 0; i < 5; i++) {
+                const bookColors = [0xFF6B6B, 0x4ECDC4, 0x45B7D1, 0xFFA07A, 0x98D8C8];
+                const book = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.3, 0.8, 0.5),
+                    new THREE.MeshStandardMaterial({ color: bookColors[i] })
+                );
+                book.position.set(7 + i * 0.35, 3 + Math.random() * 0.1, -14.3);
+                book.rotation.y = (Math.random() - 0.5) * 0.2;
+                book.castShadow = true;
+                scene.add(book);
+            }
+
+            // Lamp
+            const lampStand = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.05, 0.1, 2, 16),
+                new THREE.MeshStandardMaterial({ color: 0x2C3E50 })
+            );
+            lampStand.position.set(-6, 3, 6);
+            lampStand.castShadow = true;
+            scene.add(lampStand);
+
+            const lampShade = new THREE.Mesh(
+                new THREE.ConeGeometry(0.5, 0.8, 16),
+                new THREE.MeshStandardMaterial({ color: 0xFFF8DC })
+            );
+            lampShade.position.set(-6, 4.4, 6);
+            scene.add(lampShade);
+
+            const lampLight = new THREE.PointLight(0xFFE4B5, 0.5, 10);
+            lampLight.position.set(-6, 4, 6);
+            scene.add(lampLight);
+
+            // Hanging bottle from ceiling
+            const ropeGeometry = new THREE.CylinderGeometry(0.02, 0.02, 6, 8);
+            const ropeMaterial = new THREE.MeshStandardMaterial({ color: 0x8B7355 });
+            const rope = new THREE.Mesh(ropeGeometry, ropeMaterial);
+            rope.position.set(5, 12, -8);
+            scene.add(rope);
+
+            // Hanging bottle
+            const hangingBottleGroup = new THREE.Group();
+            
+            const hangingBodyGeometry = new THREE.CylinderGeometry(0.15, 0.18, 1, 32);
+            const hangingBodyMaterial = new THREE.MeshPhysicalMaterial({
+                color: 0x90EE90,
+                transparent: true,
+                opacity: 0.3,
+                roughness: 0.1,
+                metalness: 0.1,
+                transmission: 0.85,
+                thickness: 0.5
+            });
+            const hangingBody = new THREE.Mesh(hangingBodyGeometry, hangingBodyMaterial);
+            hangingBody.castShadow = true;
+            hangingBottleGroup.add(hangingBody);
+
+            const hangingCapGeometry = new THREE.CylinderGeometry(0.13, 0.15, 0.15, 32);
+            const hangingCapMaterial = new THREE.MeshStandardMaterial({
+                color: 0x228B22,
+                roughness: 0.3,
+                metalness: 0.7
+            });
+            const hangingCap = new THREE.Mesh(hangingCapGeometry, hangingCapMaterial);
+            hangingCap.position.y = 0.575;
+            hangingCap.castShadow = true;
+            hangingBottleGroup.add(hangingCap);
+
+            const hangingWaterGeometry = new THREE.CylinderGeometry(0.14, 0.16, 0.75, 32);
+            const hangingWaterMaterial = new THREE.MeshPhysicalMaterial({
+                color: 0x32CD32,
+                transparent: true,
+                opacity: 0.6,
+                roughness: 0,
+                metalness: 0.1
+            });
+            const hangingWater = new THREE.Mesh(hangingWaterGeometry, hangingWaterMaterial);
+            hangingWater.position.y = -0.125;
+            hangingBottleGroup.add(hangingWater);
+
+            hangingBottleGroup.position.set(5, 9, -8);
+            scene.add(hangingBottleGroup);
+
+            // Animate hanging bottle
+            function animateHangingBottle() {
+                if (hangingBottleGroup) {
+                    hangingBottleGroup.rotation.z = Math.sin(Date.now() * 0.001) * 0.15;
+                    hangingBottleGroup.position.y = 9 + Math.sin(Date.now() * 0.0008) * 0.1;
+                }
+                requestAnimationFrame(animateHangingBottle);
+            }
+            animateHangingBottle();
+
+            // Wall decorations - Picture frame 1
+            const frame1 = new THREE.Mesh(
+                new THREE.BoxGeometry(2, 1.5, 0.1),
+                new THREE.MeshStandardMaterial({ color: 0x654321 })
+            );
+            frame1.position.set(3, 8, -14.95);
+            scene.add(frame1);
+
+            const picture1Canvas = document.createElement('canvas');
+            picture1Canvas.width = 512;
+            picture1Canvas.height = 384;
+            const pic1Ctx = picture1Canvas.getContext('2d');
+            const gradient1 = pic1Ctx.createLinearGradient(0, 0, 512, 384);
+            gradient1.addColorStop(0, '#FF6B6B');
+            gradient1.addColorStop(0.5, '#4ECDC4');
+            gradient1.addColorStop(1, '#45B7D1');
+            pic1Ctx.fillStyle = gradient1;
+            pic1Ctx.fillRect(0, 0, 512, 384);
+            pic1Ctx.fillStyle = '#FFD700';
+            pic1Ctx.beginPath();
+            pic1Ctx.arc(256, 192, 80, 0, Math.PI * 2);
+            pic1Ctx.fill();
+            
+            const picture1Texture = new THREE.CanvasTexture(picture1Canvas);
+            const picture1 = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.8, 1.3),
+                new THREE.MeshStandardMaterial({ map: picture1Texture })
+            );
+            picture1.position.set(3, 8, -14.9);
+            scene.add(picture1);
+
+            // Picture frame 2
+            const frame2 = new THREE.Mesh(
+                new THREE.BoxGeometry(1.5, 2, 0.1),
+                new THREE.MeshStandardMaterial({ color: 0x2C3E50 })
+            );
+            frame2.position.set(-10, 7, -14.95);
+            scene.add(frame2);
+
+            const picture2Canvas = document.createElement('canvas');
+            picture2Canvas.width = 384;
+            picture2Canvas.height = 512;
+            const pic2Ctx = picture2Canvas.getContext('2d');
+            pic2Ctx.fillStyle = '#2C3E50';
+            pic2Ctx.fillRect(0, 0, 384, 512);
+            pic2Ctx.fillStyle = '#E8F8F5';
+            pic2Ctx.fillRect(50, 100, 284, 312);
+            pic2Ctx.fillStyle = '#27AE60';
+            pic2Ctx.fillRect(50, 300, 284, 112);
+            pic2Ctx.fillStyle = '#3498DB';
+            pic2Ctx.fillRect(50, 100, 284, 200);
+            
+            const picture2Texture = new THREE.CanvasTexture(picture2Canvas);
+            const picture2 = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.3, 1.8),
+                new THREE.MeshStandardMaterial({ map: picture2Texture })
+            );
+            picture2.position.set(-10, 7, -14.9);
+            scene.add(picture2);
+
+            // Clock on left wall
+            const clockFrame = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.5, 0.5, 0.1, 32),
+                new THREE.MeshStandardMaterial({ color: 0x2C3E50 })
+            );
+            clockFrame.rotation.z = Math.PI / 2;
+            clockFrame.position.set(-14.95, 9, -5);
+            scene.add(clockFrame);
+
+            const clockCanvas = document.createElement('canvas');
+            clockCanvas.width = 256;
+            clockCanvas.height = 256;
+            const clockCtx = clockCanvas.getContext('2d');
+            clockCtx.fillStyle = '#FFFFFF';
+            clockCtx.beginPath();
+            clockCtx.arc(128, 128, 120, 0, Math.PI * 2);
+            clockCtx.fill();
+            clockCtx.strokeStyle = '#000000';
+            clockCtx.lineWidth = 4;
+            clockCtx.stroke();
+            
+            // Clock numbers
+            clockCtx.fillStyle = '#000000';
+            clockCtx.font = 'bold 24px Arial';
+            clockCtx.textAlign = 'center';
+            clockCtx.textBaseline = 'middle';
+            for (let i = 1; i <= 12; i++) {
+                const angle = (i - 3) * (Math.PI / 6);
+                const x = 128 + Math.cos(angle) * 90;
+                const y = 128 + Math.sin(angle) * 90;
+                clockCtx.fillText(i.toString(), x, y);
+            }
+            
+            // Clock hands
+            const now = new Date();
+            const hours = now.getHours() % 12;
+            const minutes = now.getMinutes();
+            
+            // Hour hand
+            clockCtx.strokeStyle = '#000000';
+            clockCtx.lineWidth = 6;
+            clockCtx.beginPath();
+            clockCtx.moveTo(128, 128);
+            const hourAngle = ((hours + minutes / 60) - 3) * (Math.PI / 6);
+            clockCtx.lineTo(128 + Math.cos(hourAngle) * 50, 128 + Math.sin(hourAngle) * 50);
+            clockCtx.stroke();
+            
+            // Minute hand
+            clockCtx.lineWidth = 4;
+            clockCtx.beginPath();
+            clockCtx.moveTo(128, 128);
+            const minuteAngle = (minutes - 15) * (Math.PI / 30);
+            clockCtx.lineTo(128 + Math.cos(minuteAngle) * 80, 128 + Math.sin(minuteAngle) * 80);
+            clockCtx.stroke();
+            
+            const clockTexture = new THREE.CanvasTexture(clockCanvas);
+            const clockFace = new THREE.Mesh(
+                new THREE.CircleGeometry(0.45, 32),
+                new THREE.MeshStandardMaterial({ map: clockTexture })
+            );
+            clockFace.rotation.y = Math.PI / 2;
+            clockFace.position.set(-14.9, 9, -5);
+            scene.add(clockFace);
+
+            // Wall shelf on right wall
+            const wallShelf = new THREE.Mesh(
+                new THREE.BoxGeometry(3, 0.1, 0.5),
+                new THREE.MeshStandardMaterial({ color: 0x8B4513 })
+            );
+            wallShelf.position.set(14.7, 6, 0);
+            wallShelf.castShadow = true;
+            scene.add(wallShelf);
+
+            // Plant pot on shelf
+            const plantPot = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.12, 0.15, 0.25, 16),
+                new THREE.MeshStandardMaterial({ color: 0x8B4513 })
+            );
+            plantPot.position.set(14.7, 6.25, -0.8);
+            scene.add(plantPot);
+
+            const plantLeaves = new THREE.Mesh(
+                new THREE.SphereGeometry(0.2, 8, 8),
+                new THREE.MeshStandardMaterial({ color: 0x228B22 })
+            );
+            plantLeaves.position.set(14.7, 6.5, -0.8);
+            scene.add(plantLeaves);
+
+            // Small vase on shelf
+            const vase = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.08, 0.1, 0.3, 16),
+                new THREE.MeshStandardMaterial({ color: 0xFF6347 })
+            );
+            vase.position.set(14.7, 6.2, 0.5);
+            scene.add(vase);
+
+            // Candle on shelf
+            const candle = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.05, 0.06, 0.25, 16),
+                new THREE.MeshStandardMaterial({ color: 0xFFF8DC })
+            );
+            candle.position.set(14.7, 6.25, 1.2);
+            scene.add(candle);
+
+            const candleFlame = new THREE.PointLight(0xFFA500, 0.3, 3);
+            candleFlame.position.set(14.7, 6.5, 1.2);
+            scene.add(candleFlame);
+        }
+
+        function createTable() {
+            // Table top
+            const tableTopGeometry = new THREE.BoxGeometry(4, 0.1, 3);
+            const tableMaterial = new THREE.MeshStandardMaterial({ 
+                color: 0x8B4513,
+                roughness: 0.7,
+                metalness: 0.1
+            });
+            const tableTop = new THREE.Mesh(tableTopGeometry, tableMaterial);
+            tableTop.position.set(0, 1.95, 0);
+            tableTop.castShadow = true;
+            tableTop.receiveShadow = true;
+            scene.add(tableTop);
+
+            // Table legs
+            const legGeometry = new THREE.CylinderGeometry(0.08, 0.08, 1.9, 16);
+            const legPositions = [
+                [-1.7, 0.95, -1.2],
+                [1.7, 0.95, -1.2],
+                [-1.7, 0.95, 1.2],
+                [1.7, 0.95, 1.2]
+            ];
+
+            legPositions.forEach(pos => {
+                const leg = new THREE.Mesh(legGeometry, tableMaterial);
+                leg.position.set(...pos);
+                leg.castShadow = true;
+                scene.add(leg);
+            });
+
+            // Paper with text
+            const paperCanvas = document.createElement('canvas');
+            paperCanvas.width = 512;
+            paperCanvas.height = 512;
+            const paperCtx = paperCanvas.getContext('2d');
+            
+            paperCtx.fillStyle = '#FFFFFF';
+            paperCtx.fillRect(0, 0, paperCanvas.width, paperCanvas.height);
+            
+            paperCtx.strokeStyle = '#E0E0E0';
+            paperCtx.lineWidth = 2;
+            for (let i = 0; i < 10; i++) {
+                paperCtx.beginPath();
+                paperCtx.moveTo(50, 100 + i * 40);
+                paperCtx.lineTo(462, 100 + i * 40);
+                paperCtx.stroke();
+            }
+            
+            paperCtx.fillStyle = '#000000';
+            paperCtx.font = 'bold 48px Arial';
+            paperCtx.textAlign = 'center';
+            paperCtx.fillText('Created by', 256, 200);
+            paperCtx.font = 'bold 56px Arial';
+            paperCtx.fillText('Dhiyanesh', 256, 280);
+            
+            const paperTexture = new THREE.CanvasTexture(paperCanvas);
+            const paperGeometry = new THREE.BoxGeometry(0.8, 0.01, 0.6);
+            const paperMaterial = new THREE.MeshStandardMaterial({ 
+                map: paperTexture,
+                roughness: 0.9
+            });
+            const paper = new THREE.Mesh(paperGeometry, paperMaterial);
+            paper.position.set(0.8, 2.055, -0.3);
+            paper.rotation.y = 0.3;
+            paper.castShadow = true;
+            scene.add(paper);
+
+            // Pen
+            const pen = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.01, 0.01, 0.4, 8),
+                new THREE.MeshStandardMaterial({ color: 0x000000 })
+            );
+            pen.position.set(0.9, 2.06, 0.1);
+            pen.rotation.z = Math.PI / 2;
+            scene.add(pen);
+
+            // Detailed Chair near the table
+            const chairSeat = new THREE.Mesh(
+                new THREE.BoxGeometry(0.8, 0.08, 0.8),
+                new THREE.MeshStandardMaterial({ color: 0x654321 })
+            );
+            chairSeat.position.set(-2.5, 0.9, 0);
+            chairSeat.castShadow = true;
+            scene.add(chairSeat);
+
+            // Chair legs
+            const chairLegGeometry = new THREE.CylinderGeometry(0.04, 0.04, 0.9, 16);
+            const chairLegMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+            const chairLegPositions = [
+                [-2.8, 0.45, -0.3],
+                [-2.2, 0.45, -0.3],
+                [-2.8, 0.45, 0.3],
+                [-2.2, 0.45, 0.3]
+            ];
+
+            chairLegPositions.forEach(pos => {
+                const leg = new THREE.Mesh(chairLegGeometry, chairLegMaterial);
+                leg.position.set(...pos);
+                leg.castShadow = true;
+                scene.add(leg);
+            });
+
+            // Chair backrest
+            const chairBack = new THREE.Mesh(
+                new THREE.BoxGeometry(0.8, 0.7, 0.08),
+                new THREE.MeshStandardMaterial({ color: 0x654321 })
+            );
+            chairBack.position.set(-2.5, 1.55, -0.36);
+            chairBack.castShadow = true;
+            scene.add(chairBack);
+
+            // Chair backrest supports
+            const backSupportLeft = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.04, 0.04, 0.7, 16),
+                chairLegMaterial
+            );
+            backSupportLeft.position.set(-2.8, 1.55, -0.36);
+            backSupportLeft.castShadow = true;
+            scene.add(backSupportLeft);
+
+            const backSupportRight = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.04, 0.04, 0.7, 16),
+                chairLegMaterial
+            );
+            backSupportRight.position.set(-2.2, 1.55, -0.36);
+            backSupportRight.castShadow = true;
+            scene.add(backSupportRight);
+
+            // Chair armrests
+            const armrestGeometry = new THREE.BoxGeometry(0.08, 0.4, 0.5);
+            const leftArmrest = new THREE.Mesh(armrestGeometry, chairLegMaterial);
+            leftArmrest.position.set(-2.84, 1.15, 0);
+            leftArmrest.castShadow = true;
+            scene.add(leftArmrest);
+
+            const rightArmrest = new THREE.Mesh(armrestGeometry, chairLegMaterial);
+            rightArmrest.position.set(-2.16, 1.15, 0);
+            rightArmrest.castShadow = true;
+            scene.add(rightArmrest);
+
+            // Cushion on chair
+            const cushion = new THREE.Mesh(
+                new THREE.BoxGeometry(0.75, 0.1, 0.75),
+                new THREE.MeshStandardMaterial({ color: 0xDC143C, roughness: 0.8 })
+            );
+            cushion.position.set(-2.5, 0.99, 0);
+            cushion.castShadow = true;
+            scene.add(cushion);
+        }
+
+        function createBottleInView() {
+            bottleGroup = new THREE.Group();
+
+            // Bottle body
+            const bodyGeometry = new THREE.CylinderGeometry(0.2, 0.23, 1.2, 32);
+            const bodyMaterial = new THREE.MeshPhysicalMaterial({
+                color: 0x4dd2ff,
+                transparent: true,
+                opacity: 0.3,
+                roughness: 0.1,
+                metalness: 0.1,
+                transmission: 0.85,
+                thickness: 0.5
+            });
+            const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+            body.castShadow = true;
+            bottleGroup.add(body);
+
+            // Bottle cap
+            const capGeometry = new THREE.CylinderGeometry(0.16, 0.18, 0.2, 32);
+            const capMaterial = new THREE.MeshStandardMaterial({
+                color: 0x0066cc,
+                roughness: 0.3,
+                metalness: 0.7
+            });
+            const cap = new THREE.Mesh(capGeometry, capMaterial);
+            cap.position.y = 0.7;
+            cap.castShadow = true;
+            bottleGroup.add(cap);
+
+            // Cap top
+            const capTop = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.16, 0.16, 0.05, 32),
+                capMaterial
+            );
+            capTop.position.y = 0.82;
+            bottleGroup.add(capTop);
+
+            // Water inside
+            const waterGeometry = new THREE.CylinderGeometry(0.18, 0.21, 0.9, 32);
+            const waterMaterial = new THREE.MeshPhysicalMaterial({
+                color: 0x1E90FF,
+                transparent: true,
+                opacity: 0.6,
+                roughness: 0,
+                metalness: 0.1
+            });
+            const water = new THREE.Mesh(waterGeometry, waterMaterial);
+            water.position.y = -0.15;
+            bottleGroup.add(water);
+
+            // Label on bottle
+            const labelGeometry = new THREE.CylinderGeometry(0.21, 0.22, 0.25, 32);
+            const labelMaterial = new THREE.MeshStandardMaterial({
+                color: 0xFFFFFF,
+                roughness: 0.8
+            });
+            const label = new THREE.Mesh(labelGeometry, labelMaterial);
+            label.position.y = 0.1;
+            bottleGroup.add(label);
+
+            bottleGroup.position.set(0, 2.6, 0);
+            scene.add(bottleGroup);
+        }
+
+        function onMouseDown(event) {
+            isDragging = true;
+            previousMouseX = event.clientX;
+            previousMouseY = event.clientY;
+        }
+
+        function onMouseMove(event) {
+            if (isDragging) {
+                const deltaX = event.clientX - previousMouseX;
+                const deltaY = event.clientY - previousMouseY;
+                
+                cameraRotationY -= deltaX * 0.005;
+                cameraRotationX -= deltaY * 0.005;
+                
+                cameraRotationX = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, cameraRotationX));
+                
+                previousMouseX = event.clientX;
+                previousMouseY = event.clientY;
+            }
+        }
+
+        function onMouseUp() {
+            isDragging = false;
+        }
+
+        function onTouchStart(event) {
+            if (event.touches.length === 1) {
+                event.preventDefault();
+                isDragging = true;
+                previousMouseX = event.touches[0].clientX;
+                previousMouseY = event.touches[0].clientY;
+            }
+        }
+
+        function onTouchMove(event) {
+            if (isDragging && event.touches.length === 1) {
+                event.preventDefault();
+                const deltaX = event.touches[0].clientX - previousMouseX;
+                const deltaY = event.touches[0].clientY - previousMouseY;
+                
+                cameraRotationY -= deltaX * 0.005;
+                cameraRotationX -= deltaY * 0.005;
+                
+                cameraRotationX = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, cameraRotationX));
+                
+                previousMouseX = event.touches[0].clientX;
+                previousMouseY = event.touches[0].clientY;
+            }
+        }
+
+        function onTouchEnd() {
+            isDragging = false;
+        }
+
+        function onWheel(event) {
+            event.preventDefault();
+            const fov = camera.fov + event.deltaY * 0.05;
+            camera.fov = Math.max(40, Math.min(100, fov));
+            camera.updateProjectionMatrix();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const radius = 3.5;
+            const height = 3.5;
+            camera.position.x = Math.sin(cameraRotationY) * radius;
+            camera.position.z = Math.cos(cameraRotationY) * radius;
+            camera.position.y = height + Math.sin(cameraRotationX) * 0.5;
+            
+            camera.lookAt(0, 2.6, 0);
+
+            if (bottleGroup) {
+                bottleGroup.rotation.y = Math.sin(Date.now() * 0.0005) * 0.03;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('load', init);
+    </script>
+</body>
+</html>
